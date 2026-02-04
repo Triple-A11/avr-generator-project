@@ -1,0 +1,89 @@
+import numpy as np
+import pandas as pd
+import tensorflow as tf
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import Dense
+from sklearn.preprocessing import MinMaxScaler
+import joblib
+import os
+
+print("Initializing Generator Simulation...")
+
+# 1. DEFINE THE PHYSICS SIMULATOR (The "Teacher")
+class GeneratorSim:
+    def __init__(self):
+        self.voltage = 220.0
+    
+    def calculate_ideal_excitation(self, load, target_voltage=220.0):
+        # Physics Formula: V_out = (Excitation * 10) - (Load * 1.5)
+        # We reverse this to find the Ideal Excitation needed for 220V
+        # Ideal_Excitation = (Target_Voltage + (Load * 1.5)) / 10
+        return (target_voltage + (load * 1.5)) / 10.0
+
+# 2. GENERATE SYNTHETIC DATA
+print("Generating 10,000 training samples...")
+gen = GeneratorSim()
+data_inputs = []
+data_targets = []
+
+for _ in range(10000):
+    # Random Load (0 to 50 Amps)
+    load = np.random.uniform(0, 50)
+    
+    # Random Current Voltage (The model needs to see 'bad' voltages too)
+    current_voltage = np.random.uniform(180, 260)
+    
+    # Calculate the ERROR
+    voltage_error = 220.0 - current_voltage
+    
+    # The Physics-based "Ideal" Excitation for this load
+    base_excitation = gen.calculate_ideal_excitation(load)
+    
+    # The logic the AI must learn:
+    # If Voltage is Low (Error > 0) -> Increase Excitation
+    # If Voltage is High (Error < 0) -> Decrease Excitation
+    target_excitation = base_excitation + (voltage_error * 0.5)
+    
+    # Add noise (simulating real world sensor jitter)
+    target_excitation += np.random.normal(0, 0.1)
+    
+    # Store Data: [Load_Current, Current_Voltage] -> [Required_Excitation]
+    data_inputs.append([load, current_voltage])
+    data_targets.append(target_excitation)
+
+X = np.array(data_inputs)
+y = np.array(data_targets)
+
+# 3. NORMALIZE DATA (Critical for ML)
+scaler_X = MinMaxScaler()
+scaler_y = MinMaxScaler()
+
+X_scaled = scaler_X.fit_transform(X)
+y_scaled = scaler_y.fit_transform(y.reshape(-1, 1))
+
+# 4. BUILD THE NEURAL NETWORK
+print("Building Model...")
+model = Sequential([
+    Dense(64, activation='relu', input_shape=(2,)), # Input Layer
+    Dense(32, activation='relu'),                   # Hidden Layer
+    Dense(1, activation='linear')                   # Output Layer
+])
+
+model.compile(optimizer='adam', loss='mse')
+
+# 5. TRAIN
+print("Training Model (this may take a moment)...")
+model.fit(X_scaled, y_scaled, epochs=50, batch_size=32, verbose=0)
+print("Training Complete.")
+
+# 6. SAVE FILES
+print("Saving files...")
+model.save("avr_model.h5")
+joblib.dump(scaler_X, "scaler_X.pkl")
+joblib.dump(scaler_y, "scaler_y.pkl")
+
+print("\nSUCCESS! Files created:")
+print("1. avr_model.h5 (The Brain)")
+print("2. scaler_X.pkl (Input Scaler)")
+print("3. scaler_y.pkl (Output Scaler)")
+print("Please check the Files tab on the left to download them.")

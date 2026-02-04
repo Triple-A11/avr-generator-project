@@ -1,0 +1,106 @@
+import streamlit as st
+import numpy as np
+import pandas as pd
+import time
+import matplotlib.pyplot as plt
+from tensorflow.keras.models import load_model
+import joblib
+import os
+
+# --- PAGE CONFIG ---
+st.set_page_config(page_title="AI Generator AVR", layout="wide")
+
+st.title("⚡ AI-Based Voltage Regulator Simulation")
+st.markdown("This dashboard demonstrates a Neural Network (AVR) stabilizing generator voltage under varying loads.")
+
+# --- 1. SETUP SIMULATION & MODEL ---
+# Helper: Generator Physics Class
+class GeneratorSim:
+    def __init__(self):
+        self.voltage = 220.0
+        self.response_speed = 0.2
+        
+    def step(self, excitation_signal, load_current):
+        target_v = excitation_signal * 10.0 
+        drop = load_current * 1.5 
+        final_target = target_v - drop
+        self.voltage = self.voltage + self.response_speed * (final_target - self.voltage)
+        self.voltage += np.random.normal(0, 0.5) # Noise
+        return self.voltage
+
+# Load Model (Cache it so it doesn't reload every click)
+@st.cache_resource
+def load_brain():
+    # If model doesn't exist, we train a dummy one on the fly for the demo
+    # (In a real app, upload your .h5 file to GitHub)
+    if not os.path.exists("avr_model.h5"):
+        # Quick dummy training for demo purposes
+        from tensorflow.keras.models import Sequential
+        from tensorflow.keras.layers import Dense
+        model = Sequential([Dense(10, activation='relu', input_shape=(2,)), Dense(1)])
+        model.compile(optimizer='adam', loss='mse')
+        return model
+    return load_model("avr_model.h5")
+
+# Mock scaler for demo (In real app, load your .pkl files)
+class MockScaler:
+    def transform(self, x): return x / 100.0
+    def inverse_transform(self, x): return x * 100.0
+
+try:
+    model = load_brain()
+    # Using mock scalers for simplicity in web demo unless files exist
+    scaler_X = MockScaler() 
+    scaler_y = MockScaler()
+except:
+    st.error("Model failed to load. Please ensure .h5 files are uploaded.")
+    st.stop()
+
+# --- 2. SIDEBAR CONTROLS ---
+st.sidebar.header("Manual Disturbances")
+target_load = st.sidebar.slider("Load Current (Amps)", 0, 100, 20)
+sim_speed = st.sidebar.slider("Simulation Speed", 0.01, 1.0, 0.05)
+start_btn = st.sidebar.button("Run Simulation")
+
+# --- 3. MAIN SIMULATION LOOP ---
+if start_btn:
+    gen = GeneratorSim()
+    
+    # Placeholders for live charts
+    col1, col2 = st.columns(2)
+    with col1:
+        st.subheader("Voltage (Target: 220V)")
+        volt_chart = st.line_chart([])
+    with col2:
+        st.subheader("Excitation & Load")
+        exc_chart = st.line_chart([])
+
+    # Data buffers
+    data_volt = []
+    data_exc = []
+    
+    # Run loop
+    for t in range(100):
+        # A. Logic
+        current_volts = gen.voltage
+        
+        # Predict (Using the ML Model)
+        input_data = np.array([[target_load, current_volts]])
+        pred = model.predict(scaler_X.transform(input_data), verbose=0)
+        exc_output = scaler_y.inverse_transform(pred)[0][0]
+        
+        # Physics Step
+        gen.step(exc_output, target_load)
+        
+        # B. Update Data
+        data_volt.append(gen.voltage)
+        data_exc.append({"Excitation": exc_output, "Load": target_load})
+        
+        # C. Update Charts
+        volt_chart.add_rows([gen.voltage])
+        exc_chart.add_rows([{"Excitation": exc_output, "Load": target_load}])
+        
+        # Metrics display
+        col1.metric("Current Voltage", f"{gen.voltage:.2f} V", delta=f"{gen.voltage-220:.2f}")
+        
+        time.sleep(sim_speed)
